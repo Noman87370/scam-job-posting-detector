@@ -387,9 +387,13 @@ export const STRINGS = {
     de: 'Stellenangebote über',
     en: 'Job listings via',
   },
+  footerAnd: {
+    de: 'und',
+    en: 'and',
+  },
   footerApi: {
-    de: '(kostenlose öffentliche API)',
-    en: '(free public API)',
+    de: '(kostenlose öffentliche APIs)',
+    en: '(free public APIs)',
   },
 }
 

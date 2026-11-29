@@ -544,7 +544,7 @@ export default function App() {
         <p>{tr('footerModel')}</p>
         <p>{tr('footerModes')} {tr('disclaimer')}</p>
         <p>
-          {tr('footerListings')} <a href="https://www.arbeitnow.com">Arbeitnow</a> {tr('footerApi')}.
+          {tr('footerListings')} <a href="https://www.arbeitnow.com">Arbeitnow</a> {tr('footerAnd')} <a href="https://www.arbeitsagentur.de/jobsuche">Bundesagentur für Arbeit</a> {tr('footerApi')}.
           {' '}{tr('privacy')}
         </p>
       </footer>
