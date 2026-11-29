@@ -69,7 +69,7 @@ class JobsPage(BaseModel):
 
 
 class FeedInfo(BaseModel):
-    source: str = "arbeitnow"
+    source: str = "arbeitnow+arbeitsagentur"
     cached_at: Optional[datetime] = None
     cache_age_seconds: Optional[int] = None
     upstream_ok: bool = True

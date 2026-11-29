@@ -5,7 +5,8 @@ Serves the API and, when built, the React frontend as static files
 never loads the model artifacts.
 
 The job feed has no database: listings are fetched server-side from
-the Arbeitnow API and held in an in-memory cache (backend/feed.py).
+the Arbeitnow API and the Bundesagentur für Arbeit Jobsuche API and
+held in an in-memory cache (backend/feed.py, backend/ba_feed.py).
 """
 
 import logging
@@ -26,6 +27,7 @@ from common.features import merge_text
 from . import config
 from .de_rules import check_german
 from .feed import (
+    SOURCES,
     UPSTREAM_UNAVAILABLE_MESSAGE,
     UpstreamUnavailable,
     current_status,
@@ -62,7 +64,8 @@ app = FastAPI(
         "dataset; German postings are checked against warning signs from "
         "German consumer advice centers (rule-based, no ML). Scores are "
         "risk estimates, never a definitive verdict. The live job "
-        "listings come from the Arbeitnow API (Germany)."
+        "listings come from the Arbeitnow API and the Bundesagentur "
+        "für Arbeit Jobsuche API (both Germany)."
     ),
     version="2.0.0",
 )
@@ -252,7 +255,7 @@ def stats():
         feed = get_feed()
         jobs = feed["jobs"]
         feed_info = FeedInfo(
-            source="arbeitnow",
+            source=SOURCES,
             cached_at=feed["cached_at"],
             cache_age_seconds=(
                 None if feed["cached_at"] is None

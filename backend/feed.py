@@ -1,18 +1,27 @@
-"""Arbeitnow job feed — server-side fetch with an in-memory cache.
+"""Job feed — server-side fetch with an in-memory cache.
 
 No database, no ingestion endpoint, no scheduler. Listings are fetched
-from the Arbeitnow free job-board API
-(https://www.arbeitnow.com/api/job-board-api, no key required, paginated
-with ?page=, 300 jobs per page) on demand and cached in memory for
-FEED_CACHE_TTL_SECONDS (default 10 minutes). A refresh is lazy: it
-happens on a request whose cache entry has expired, under a lock so
-concurrent requests do not stampede the upstream.
+from two free sources on demand and cached in memory for
+FEED_CACHE_TTL_SECONDS (default 10 minutes):
+  * the Arbeitnow free job-board API
+    (https://www.arbeitnow.com/api/job-board-api, no key required,
+    paginated with ?page=, 300 jobs per page);
+  * the Bundesagentur für Arbeit Jobsuche API
+    (backend/ba_feed.py; search is free with the BA web app's public
+    client ID, descriptions come from a per-job details endpoint).
+A refresh is lazy: it happens on a request whose cache entry has
+expired, under a lock so concurrent requests do not stampede the
+upstreams.
 
-Upstream failure:
-  * a stale cache exists -> serve it with stale=True, upstream_ok=False
-    (HTTP 200);
-  * no cache exists -> raise UpstreamUnavailable; the API turns that
-    into HTTP 503 with a plain message.
+Upstream failure (per source):
+  * Arbeitnow down, BA up -> serve the fresh BA jobs with
+    upstream_ok=False (the primary source is down);
+  * BA down, Arbeitnow up -> serve the fresh Arbeitnow jobs with
+    upstream_ok=True (the BA failure is logged, the feed stays up);
+  * both down -> serve the stale cache with stale=True,
+    upstream_ok=False (HTTP 200);
+  * both down and no cache -> raise UpstreamUnavailable; the API turns
+    that into HTTP 503 with a plain message.
 
 Mapping (preserved from the old backend/ingest.py):
   slug          -> external_id (source "arbeitnow"), id "arbeitnow:<slug>"
@@ -36,6 +45,7 @@ Scoring happens only in POST /api/predict, for text the user pastes in.
 """
 
 import json
+import logging
 import os
 import re
 import ssl
@@ -44,13 +54,19 @@ from datetime import datetime, timezone
 
 import httpx
 
+from .ba_feed import fetch_ba_jobs
 from .config import (
     ARBEITNOW_API,
     ARBEITNOW_MAX_PAGES,
     FEED_CACHE_TTL_SECONDS,
+    proxy_url,
 )
 
+logger = logging.getLogger(__name__)
+
 SOURCE = "arbeitnow"
+# What /api/stats reports as the feed source (both upstreams).
+SOURCES = "arbeitnow+arbeitsagentur"
 UPSTREAM_UNAVAILABLE_MESSAGE = (
     "Job listings are currently unavailable. Please try again later."
 )
@@ -135,16 +151,9 @@ def strip_html(html: str) -> str:
 
 
 def _proxy():
-    """Proxy URL from the environment, if one is configured.
-
-    httpx's own environment-proxy parsing cannot handle bracketed IPv6
-    entries in no_proxy (e.g. "[::1]" raises InvalidURL "Invalid port:
-    ':1]'"), so we read the proxy URL explicitly and disable trust_env.
-    Without a proxy configured (production), this returns None and the
-    client connects directly.
-    """
-    return (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
-            or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy"))
+    """Proxy URL from the environment, if one is configured (see
+    config.proxy_url)."""
+    return proxy_url()
 
 
 def fetch_arbeitnow(max_pages: int = ARBEITNOW_MAX_PAGES) -> list[dict]:
@@ -241,7 +250,7 @@ def current_status() -> dict:
     """Feed status from the cache alone (no fetch attempt)."""
     now = _now()
     return {
-        "source": SOURCE,
+        "source": SOURCES,
         "cached_at": _cached_at,
         "cache_age_seconds": _cache_age_seconds(now),
         "upstream_ok": _upstream_ok,
@@ -249,13 +258,31 @@ def current_status() -> dict:
     }
 
 
+def _merge_feeds(*lists: list[dict]) -> list[dict]:
+    """Merge feed lists, deduping by normalised (title, company,
+    location) across sources. Earlier lists win (Arbeitnow first)."""
+    merged: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+    for jobs in lists:
+        for job in jobs:
+            key = (_norm(job.get("title")), _norm(job.get("company")),
+                   _norm(job.get("location")))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(job)
+    return merged
+
+
 def get_feed() -> dict:
     """Return {"jobs", "cached_at", "stale", "upstream_ok"}.
 
     Refreshes lazily when the cache is missing or expired, under a lock
-    so concurrent requests do not stampede the upstream. On upstream
-    failure serves the stale cache when one exists, else raises
-    UpstreamUnavailable.
+    so concurrent requests do not stampede the upstreams. Both sources
+    are fetched and merged (Arbeitnow first, BA second, deduped across
+    sources). A single source failing does not fail the refresh — see
+    the module docstring. Both failing serves the stale cache when one
+    exists, else raises UpstreamUnavailable.
     """
     global _jobs, _cached_at, _upstream_ok
     now = _now()
@@ -269,9 +296,22 @@ def get_feed() -> dict:
                     "stale": False,
                     "upstream_ok": _upstream_ok,
                 }
+        arbeitnow_ok = True
+        ba_ok = True
         try:
             raw = fetch_arbeitnow()
+            an_jobs = normalise_jobs(raw)
         except Exception:  # noqa: BLE001 — any upstream failure
+            logger.warning("Arbeitnow fetch failed", exc_info=True)
+            arbeitnow_ok = False
+            an_jobs = []
+        try:
+            ba_jobs = fetch_ba_jobs()
+        except Exception:  # noqa: BLE001 — BA failure never breaks the feed
+            logger.warning("BA Jobsuche fetch failed", exc_info=True)
+            ba_ok = False
+            ba_jobs = []
+        if not arbeitnow_ok and not ba_ok:
             _upstream_ok = False
             if _jobs:
                 return {
@@ -281,14 +321,14 @@ def get_feed() -> dict:
                     "upstream_ok": False,
                 }
             raise UpstreamUnavailable(UPSTREAM_UNAVAILABLE_MESSAGE)
-        _jobs = normalise_jobs(raw)
+        _jobs = _merge_feeds(an_jobs, ba_jobs)
         _cached_at = _now()
-        _upstream_ok = True
+        _upstream_ok = arbeitnow_ok
         return {
             "jobs": list(_jobs),
             "cached_at": _cached_at,
             "stale": False,
-            "upstream_ok": True,
+            "upstream_ok": _upstream_ok,
         }
 
 
