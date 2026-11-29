@@ -137,7 +137,7 @@ def test_stats(client):
     assert data["model"]["metrics"]["source"] == "notebook"
     assert data["model"]["decision_threshold"] == 0.949
     feed_info = data["feed"]
-    assert feed_info["source"] == "arbeitnow"
+    assert feed_info["source"] == "arbeitnow+arbeitsagentur"
     assert feed_info["cached_at"] is not None
     assert isinstance(feed_info["cache_age_seconds"], int)
     assert feed_info["upstream_ok"] is True

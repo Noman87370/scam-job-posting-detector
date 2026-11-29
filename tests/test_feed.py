@@ -176,6 +176,7 @@ def test_stale_cache_served_on_upstream_failure(monkeypatch, client):
         raise httpx.ConnectError("connection refused", request=None)
 
     monkeypatch.setattr(feed, "fetch_arbeitnow", broken_fetch)
+    monkeypatch.setattr(feed, "fetch_ba_jobs", broken_fetch)
     result = feed.get_feed()
     assert result["stale"] is True
     assert result["upstream_ok"] is False
@@ -192,6 +193,7 @@ def test_no_cache_and_upstream_down_is_503(monkeypatch, client):
         raise httpx.ConnectError("connection refused", request=None)
 
     monkeypatch.setattr(feed, "fetch_arbeitnow", broken_fetch)
+    monkeypatch.setattr(feed, "fetch_ba_jobs", broken_fetch)
     with pytest.raises(UpstreamUnavailable):
         feed.get_feed()
     r = client.get("/api/jobs")
