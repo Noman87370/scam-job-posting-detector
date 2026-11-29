@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-29 — Second feed source: Bundesagentur für Arbeit Jobsuche API
+
+- Added the BA Jobsuche API as a second feed source (`backend/ba_feed.py`): free, no sign-up, public client ID `jobboerse-jobsuche`. Search (`/pc/v6/jobs`, last 14 days, regular jobs, at most 2 pages of 100) plus per-job descriptions from the details endpoint (`/pc/v4/jobdetails`), best-effort for at most 60 jobs per refresh, cached in memory across refreshes.
+- The two feeds are merged and deduped by normalised (title, company, location); `/api/stats` now reports `feed.source: "arbeitnow+arbeitsagentur"`. One source failing never breaks the refresh — both failing still serves the stale cache, or HTTP 503 with no cache. The footer now credits both sources.
+- 12 new tests (`tests/test_ba_feed.py`): BA mapping, details fetch, description budget, cross-source dedupe, and one-source-down behaviour. Suite: 69 passed.
+
 ## 2026-11-26 — Final fix-and-polish round (Option S)
 
 - Removed the database, the ingestion endpoint, the in-process scheduler and the GitHub Actions ingest cron. The backend now fetches Arbeitnow listings server-side on demand, with an in-memory cache (10-minute TTL, 10 s timeout, at most 3 pages).

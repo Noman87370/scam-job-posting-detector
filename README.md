@@ -17,11 +17,11 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
 ## What it does
 
 - **Check a posting.** Paste an English or German job posting (or a message you received) into the "Check a posting" form and get a risk level with an explanation. The posting language can be Auto (detected), Deutsch or English. Two fictional examples per language can be loaded with one click. Text you enter is processed only to compute the result and is not stored.
-- **Live job listings.** Real German job postings from the Arbeitnow API, fetched server-side and cached in memory. Search by title, company or location; filter by category (Werkstudent, Internship, Part-time, Full-time, Other); sort by newest or oldest. Each listing links to the original posting. Listings carry **no risk labels** — see below.
+- **Live job listings.** Real German job postings from the Arbeitnow API and the Bundesagentur für Arbeit Jobsuche API, fetched server-side and cached in memory. Search by title, company or location; filter by category (Werkstudent, Internship, Part-time, Full-time, Other); sort by newest or oldest. Each listing links to the original posting. Listings carry **no risk labels** — see below.
 - **"Check this posting" button.** Each listing has a button that copies its text into the "Check a posting" form, so any listing can be scored on demand.
 - **Risk levels, not verdicts.** Checker results are "High risk", "Some warning signs" or "Few warning signs found". No band says "safe" or "not a scam", and no probability is shown as a "% chance of scam" (the model probabilities are not calibrated). "Few warning signs found" is always followed by the line that this does not mean the offer is trustworthy.
 
-Listings carry no risk labels because neither checker is validated for that use: the German checker is rule-based with no labelled validation data, and the English model would face train/serve skew on listings because the Arbeitnow API returns no company profile or requirements. Scoring happens only for text the user pastes, where the full posting is available. Listings come from the [Arbeitnow](https://www.arbeitnow.com) free public job-board API (`https://www.arbeitnow.com/api/job-board-api`, no key required, updated hourly). Its terms ask for a link back to Arbeitnow.com (present in the footer) and for no abuse; the site's terms of service also say API permission can be revoked at any time, and the use licence (personal, non-commercial) is not explicit about whether it covers API data — so this feed is a non-commercial demo, and the feed should be removed if Arbeitnow objects.
+Listings carry no risk labels because neither checker is validated for that use: the German checker is rule-based with no labelled validation data, and the English model would face train/serve skew on listings because the Arbeitnow API returns no company profile or requirements. Scoring happens only for text the user pastes, where the full posting is available. Listings come from the [Arbeitnow](https://www.arbeitnow.com) free public job-board API (`https://www.arbeitnow.com/api/job-board-api`, no key required, updated hourly) and the [Bundesagentur für Arbeit Jobsuche API](https://www.arbeitsagentur.de/jobsuche) (`https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs`, free, public client ID `jobboerse-jobsuche`, no sign-up; descriptions come from the per-job details endpoint, fetched best-effort for a bounded number of jobs per refresh). Its terms ask for a link back to Arbeitnow.com (present in the footer) and for no abuse; the site's terms of service also say API permission can be revoked at any time, and the use licence (personal, non-commercial) is not explicit about whether it covers API data — so this feed is a non-commercial demo, and the feed should be removed if Arbeitnow objects.
 
 <details>
 <summary>Dataset &amp; preprocessing</summary>
@@ -92,9 +92,9 @@ Four optional checkboxes cover what the text alone cannot say: unsolicited offer
 | GET | `/api/jobs` | List jobs (`q`, `category`, `sort` (`newest` / `oldest`), `page`, `per_page`). Returns `{total, page, per_page, items, stale, cached_at}`. Each item: `{id, source, external_id, title, company, location, url, description, category, posted_at}` |
 | GET | `/api/jobs/{job_id}` | One job (404 if missing) |
 | POST | `/api/predict` | Check a pasted posting (100–10,000 characters total). Body: `title`, `company`, `description`, `requirements`, `benefits`, `company_profile`, `location`, `salary_range`, `telecommuting`, `has_company_logo`, `has_questions`, `has_salary`, plus `posting_language` (`auto` / `de` / `en`, default `auto`) and `context_flags` (German check only: `unsolicited`, `asked_id`, `asked_bank_or_fee`, `contact_messenger`). Returns `path` (`ml` / `de` / `needs_choice` / `unsupported`): ML result (decision score, risk band, top raising/lowering features, indicators) or German rule result (band, matched rules with evidence sentences, counts, advice flag). 400 when the total input is under 100 or over 10,000 characters, or `posting_language` is invalid; 503 if the model is unavailable |
-| GET | `/api/stats` | `{total_jobs, active_jobs, by_category, model, feed: {source: "arbeitnow", cached_at, cache_age_seconds, upstream_ok, stale}}` |
+| GET | `/api/stats` | `{total_jobs, active_jobs, by_category, model, feed: {source: "arbeitnow+arbeitsagentur", cached_at, cache_age_seconds, upstream_ok, stale}}` |
 
-There is no ingestion endpoint and no database. The feed is fetched server-side from Arbeitnow on demand and held in an in-memory cache (10-minute TTL); see `ARCHITECTURE.md`.
+There is no ingestion endpoint and no database. The feed is fetched server-side from Arbeitnow and the Bundesagentur für Arbeit Jobsuche API on demand and held in an in-memory cache (10-minute TTL); see `ARCHITECTURE.md`.
 
 Example:
 
@@ -168,7 +168,7 @@ Here `t` is the tuned decision threshold (0.949 in the notebook), `vec` the fitt
 ```
 ├── scam-job-posting-detector.ipynb   # original research notebook (Kaggle)
 ├── backend/          # FastAPI app: API, ML serving, language detection,
-│                     # German rule checker, Arbeitnow fetch + in-memory cache
+│                     # German rule checker, Arbeitnow + BA fetch + in-memory cache
 ├── common/           # shared text-cleaning / metadata features
 ├── train/            # train_model.py — reproduces the notebook pipeline
 ├── frontend/         # React + Vite dashboard (builds to backend/static)
@@ -191,7 +191,7 @@ Here `t` is the tuned decision threshold (0.949 in the notebook), `vec` the fitt
 <details>
 <summary>Deployment</summary>
 
-See `DEPLOYMENT.md` for the exact steps. In short: Render Blueprint (`render.yaml`) creates a single free web service — no database, no secrets, no scheduled ingestion. The feed is fetched server-side from Arbeitnow on demand and cached in memory for 10 minutes. The free Render service sleeps after 15 minutes idle (cold start ~60 s).
+See `DEPLOYMENT.md` for the exact steps. In short: Render Blueprint (`render.yaml`) creates a single free web service — no database, no secrets, no scheduled ingestion. The feed is fetched server-side from Arbeitnow and the Bundesagentur für Arbeit Jobsuche API on demand and cached in memory for 10 minutes. The free Render service sleeps after 15 minutes idle (cold start ~60 s).
 
 </details>
 
@@ -211,7 +211,7 @@ Future improvements:
 - A German ML model needs labelled German data — there is no labelled German fake-job dataset in this project, and the English model cannot be reused for German. Collecting and labelling German postings is the prerequisite.
 - Sentence-embedding features (e.g. MiniLM) compared with TF-IDF, on a paid tier — embeddings would exceed Render's free 512 MB alongside the current stack, so they are not an option on this hosting plan.
 - Cost-based threshold (cost of a missed scam vs. cost of a false alarm).
-- More job sources beyond Arbeitnow.
+- More job sources beyond Arbeitnow and the Bundesagentur für Arbeit (e.g. Xing — no free API exists; third-party Xing APIs are paid).
 
 ## Contact
 

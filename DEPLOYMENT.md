@@ -26,7 +26,7 @@ Note: the model artifact `model/model_artifacts.joblib` (~3.4 MB) IS committed �
 2. Render reads `render.yaml` and creates a single **web service** `scam-job-detector` (free plan, Python 3.12.3). Build command installs Python deps and builds the frontend. Start command runs `uvicorn backend.main:app`. No database is created.
 3. Wait for the first deploy to finish. Every push to `main` redeploys automatically. `render.yaml` in this repo is web-service-only: no database, no `INGEST_TOKEN`, no scheduler settings.
 
-On startup the app loads the committed model artifact into memory. The feed cache starts empty and is filled on the first listings request from the Arbeitnow API.
+On startup the app loads the committed model artifact into memory. The feed cache starts empty and is filled on the first listings request from the Arbeitnow and Bundesagentur für Arbeit Jobsuche APIs.
 
 ## 3. Verify
 
@@ -39,14 +39,14 @@ curl "$APP/api/jobs?per_page=5"
 # {"total":...,"page":1,"per_page":5,"items":[...],"stale":false,"cached_at":"..."}
 
 curl $APP/api/stats
-# {"total_jobs":...,"active_jobs":...,"by_category":{...},"model":{...},"feed":{"source":"arbeitnow","cached_at":"...","cache_age_seconds":...,"upstream_ok":true,"stale":false}}
+# {"total_jobs":...,"active_jobs":...,"by_category":{...},"model":{...},"feed":{"source":"arbeitnow+arbeitsagentur","cached_at":"...","cache_age_seconds":...,"upstream_ok":true,"stale":false}}
 
 curl -X POST $APP/api/predict -H "Content-Type: application/json" \
   -d '{"title": "Work from home, earn $5000/week", "description": "Urgent hiring, no experience needed, pay a small registration fee to start immediately and earn money fast from home."}'
 # {"decision_score":...,"risk_band":"high","risk_label":"High risk","threshold":0.949,...}
 ```
 
-Open `$APP` in a browser: the dashboard should list German jobs (without risk labels), and the "Check a posting" form should score the fictional scam-like example as "High risk" and the normal example as "Few warning signs". If it shows "No job listings found" with no search or filter active, the Arbeitnow fetch failed — check that the service can reach `https://www.arbeitnow.com/api/job-board-api` and retry; there is no ingest workflow to trigger.
+Open `$APP` in a browser: the dashboard should list German jobs (without risk labels), and the "Check a posting" form should score the fictional scam-like example as "High risk" and the normal example as "Few warning signs". If it shows "No job listings found" with no search or filter active, both feed fetches failed — check that the service can reach `https://www.arbeitnow.com/api/job-board-api` and `https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs` and retry; there is no ingest workflow to trigger.
 
 ## Docker (any host)
 
@@ -79,9 +79,9 @@ Retraining needs the Kaggle dataset (fetched via kagglehub if it is not under `/
 
 ## Known limitations
 
-- **Free-tier sleep:** Render's free web service spins down after 15 minutes idle; the first request after a pause takes ~30–60 s to wake. There is no cron or scheduler keeping it awake, so the first visitor after a pause waits for the cold start, and the first listings request also fetches from Arbeitnow.
+- **Free-tier sleep:** Render's free web service spins down after 15 minutes idle; the first request after a pause takes ~30–60 s to wake. There is no cron or scheduler keeping it awake, so the first visitor after a pause waits for the cold start, and the first listings request also fetches from Arbeitnow and the BA Jobsuche API.
 - **Free tier memory:** 512 MB RAM. The TF-IDF model and the in-memory feed cache share it; sentence-embedding models do not fit alongside the current stack on this plan.
-- **No persistence:** a restart or redeploy clears the in-memory feed cache. Nothing is lost permanently — listings are re-fetched from Arbeitnow on the next request.
-- **One source:** listings currently come only from the Arbeitnow API. Adding a second source means a new fetcher in the backend.
+- **No persistence:** a restart or redeploy clears the in-memory feed cache. Nothing is lost permanently — listings are re-fetched from Arbeitnow and the BA Jobsuche API on the next request.
+- **Two sources:** listings come from the Arbeitnow API and the BA Jobsuche API. Adding another source means a new fetcher in `backend/`.
 - **Predictions are estimates:** the model was trained on an older public dataset; scores are risk estimates, not verdicts. The UI says so.
 - **History note:** the previous version used a free Render Postgres database, which expired after 30 days. The database has been removed entirely; there is nothing to expire now.
